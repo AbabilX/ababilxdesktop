@@ -18,8 +18,19 @@ Write-Host "╚═════════════════════�
 $repo = if ($env:ABABILX_REPO) { $env:ABABILX_REPO } else { "AbabilX/ababilxdesktop" }
 $dryRun = $env:ABABILX_DRY_RUN -eq "1"
 
-# 1. Find the newest installer: the setup .exe first, the .msi if that is all there is.
+# 1. Find the newest installer: R2 first (releases since 2026-11-18), then the
+#    GitHub release; the setup .exe first, the .msi if that is all there is.
+$r2Base = if ($env:ABABILX_R2_BASE) { $env:ABABILX_R2_BASE } else { "https://assetsbox.ababilx.com" }
 $downloadUrls = @()
+try {
+    $r2 = Invoke-RestMethod -Uri "$r2Base/desktop/release.json" -Headers @{ "Cache-Control" = "no-cache" } -UseBasicParsing -ErrorAction Stop
+    # Only URLs on the same host, so the file cannot send us anywhere else.
+    $r2Assets = $r2.assets | Where-Object { $_.platform -eq "windows" -and $_.url.StartsWith("$r2Base/desktop/v") } |
+        ForEach-Object { $_.url }
+    if ($r2Assets) { $downloadUrls += $r2Assets }
+} catch {
+    # No R2 release yet, or offline: fall through to GitHub.
+}
 try {
     $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing -ErrorAction Stop
     $apiAssets = $release.assets | Where-Object { $_.name -match 'x64.*(setup\.exe|\.msi)$' } |

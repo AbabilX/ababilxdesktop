@@ -74,7 +74,21 @@ REPO="${ABABILX_REPO:-AbabilX/ababilxdesktop}"
 # leave the app stuck on "update available" forever.
 use_local() { [ "${ABABILX_LOCAL:-0}" = "1" ]; }
 
-# Resolves a download URL from the newest GitHub release, so a renamed or
+# Releases live on R2 since 2026-11-18. desktop/release.json lists the newest
+# installers; only URLs on that same host are taken, so the file cannot send
+# this script anywhere else.
+R2_BASE="${ABABILX_R2_BASE:-https://assetsbox.ababilx.com}"
+r2_latest_asset() {
+  local pattern="$1"
+  curl -fsSL -H "Cache-Control: no-cache" "$R2_BASE/desktop/release.json" 2>/dev/null \
+    | grep -o '"url"[[:space:]]*:[[:space:]]*"[^"]*"' \
+    | sed 's/.*"\(https[^"]*\)".*/\1/' \
+    | awk -v base="$R2_BASE/desktop/v" 'index($0, base) == 1' \
+    | grep -iE "$pattern" \
+    | head -n 1
+}
+
+# Older releases: resolves a download URL from the newest GitHub release, so a renamed or
 # version-stamped asset (AbabilX_0.2.0_aarch64.dmg) still installs without the
 # script knowing the version. $1 is an extended-regex matched against the URL.
 gh_latest_asset() {
@@ -119,6 +133,7 @@ install_macos() {
     # Newest release only. A pinned old URL here would reinstall the old build
     # forever and leave the app stuck on "update available".
     download_first "$TEMP_FILE" \
+      "$(r2_latest_asset "${suffix}[^/]*\\.dmg$")" \
       "$(gh_latest_asset "${suffix}[^/]*\\.dmg$")" \
       "https://github.com/$REPO/releases/latest/download/AbabilX_${suffix}.dmg" || {
         echo -e "${RED}✘ Download failed. Please check your internet connection.${NC}"; exit 1;
@@ -181,6 +196,7 @@ install_linux() {
     esac
     echo -e "${YELLOW}⬇  Downloading Ababil Talk AppImage...${NC}"
     download_first "$target_bin" \
+      "$(r2_latest_asset "amd64[^/]*\\.AppImage$")" \
       "$(gh_latest_asset "amd64[^/]*\\.AppImage$")" \
       "https://github.com/$REPO/releases/latest/download/AbabilX_amd64.AppImage" || {
         echo -e "${RED}✘ Download failed. The latest release may not have a Linux build yet, or check your internet connection.${NC}"; exit 1;
@@ -211,6 +227,7 @@ install_windows() {
 
     TEMP_FILE="$(mktemp "${tmp_base}/AbabilX_setup_${rand_id}_XXXXXX.exe" 2>/dev/null || echo "${tmp_base}/AbabilX_setup_${rand_id}.exe")"
     download_first "$TEMP_FILE" \
+      "$(r2_latest_asset "setup\\.exe$")" \
       "$(gh_latest_asset "x64[^/]*setup\\.exe$")" \
       "$(gh_latest_asset "setup\\.exe$")" \
       "https://github.com/$REPO/releases/latest/download/AbabilX_setup.exe" \
