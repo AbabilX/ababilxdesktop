@@ -2,7 +2,7 @@
 set -e
 
 # ==============================================================================
-# Ababil Talk (AbabilX Desktop) cross-platform installer
+# AbabilX Talk (AbabilX Desktop) cross-platform installer
 # macOS (Apple Silicon) | Linux (x86_64) | Windows (Git Bash / WSL)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/AbabilX/ababilxdesktop/main/install.sh | bash
@@ -18,7 +18,7 @@ BOLD='\033[1m'
 NC='\033[0m'
 
 echo -e "\n${BOLD}${BLUE}╔═══════════════════════════════════════════════════════╗${NC}"
-echo -e "${BOLD}${BLUE}║               🚀  Ababil Talk Installer               ║${NC}"
+echo -e "${BOLD}${BLUE}║               🚀  AbabilX Talk Installer               ║${NC}"
 echo -e "${BOLD}${BLUE}╚═══════════════════════════════════════════════════════╝${NC}\n"
 
 OS_NAME="$(uname -s)"
@@ -116,7 +116,7 @@ install_macos() {
   # Only an Apple Silicon build is published; an Intel Mac cannot run it, so
   # stop here instead of installing an app that will not open.
   if [ "$ARCH" != "arm64" ]; then
-    echo -e "${RED}✘ Ababil Talk for macOS needs an Apple Silicon Mac (M1 or newer). Intel Macs are not supported yet.${NC}"
+    echo -e "${RED}✘ AbabilX Talk for macOS needs an Apple Silicon Mac (M1 or newer). Intel Macs are not supported yet.${NC}"
     exit 1
   fi
   local suffix="aarch64"
@@ -128,7 +128,7 @@ install_macos() {
 
   local dmg_path="$local_dmg"
   if [ -z "$dmg_path" ] || [ ! -f "$dmg_path" ]; then
-    echo -e "${YELLOW}⬇  Downloading Ababil Talk for macOS ($ARCH)...${NC}"
+    echo -e "${YELLOW}⬇  Downloading AbabilX Talk for macOS ($ARCH)...${NC}"
     TEMP_FILE="$(mktemp /tmp/AbabilX_XXXXXX.dmg)"
     # Newest release only. A pinned old URL here would reinstall the old build
     # forever and leave the app stuck on "update available".
@@ -147,11 +147,12 @@ install_macos() {
   MOUNT_DIR="$(mktemp -d /tmp/ababilx_mount_XXXXXX)"
   hdiutil attach "$dmg_path" -nobrowse -mountpoint "$MOUNT_DIR"
 
-  # The app is "Ababil Talk" since 0.2.1; older DMGs still carry AbabilX.app.
-  local app_src="$(find "$MOUNT_DIR" -maxdepth 2 \( -name "Ababil Talk.app" -o -name "AbabilX.app" -o -name "ababilxdesktop.app" \) | head -n 1 || true)"
+  # The app is "AbabilX Talk" (was "Ababil Talk" from 0.2.1); older DMGs still carry AbabilX.app.
+  local app_src="$(find "$MOUNT_DIR" -maxdepth 2 \( -name "AbabilX Talk.app" -o -name "Ababil Talk.app" -o -name "AbabilX.app" -o -name "ababilxdesktop.app" \) | head -n 1 || true)"
   [ -z "$app_src" ] && { echo -e "${RED}✘ App not found in DMG.${NC}"; exit 1; }
 
   echo -e "${YELLOW}⏳ Stopping running instances...${NC}"
+  pkill -f "AbabilX Talk.app" || true
   pkill -f "Ababil Talk.app" || true
   pkill -f "AbabilX.app" || true
   sleep 0.5
@@ -160,16 +161,18 @@ install_macos() {
   echo -e "${BLUE}📂 Copying to /Applications...${NC}"
   rm -rf "$target" && cp -R "$app_src" "$target"
   # Renamed app: the old bundle would stay beside it as a second, stale copy.
-  [ "$target" != "/Applications/AbabilX.app" ] && rm -rf "/Applications/AbabilX.app"
+  for old in "/Applications/AbabilX.app" "/Applications/Ababil Talk.app"; do
+    [ "$target" != "$old" ] && rm -rf "$old"
+  done
   xattr -cr "$target" || true
 
   if [ -f "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister" ]; then
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target" || true
   fi
 
-  echo -e "\n${BOLD}${GREEN}✔  Ababil Talk installed to $target!${NC}\n"
+  echo -e "\n${BOLD}${GREEN}✔  AbabilX Talk installed to $target!${NC}\n"
   if [ -t 0 ]; then
-    read -r -p "Launch Ababil Talk now? [Y/n] " prompt_launch || prompt_launch="y"
+    read -r -p "Launch AbabilX Talk now? [Y/n] " prompt_launch || prompt_launch="y"
     case "$prompt_launch" in [nN]*) ;; *) open "$target" ;; esac
   else
     open "$target"
@@ -192,9 +195,9 @@ install_linux() {
     # Only an x86_64 build is published; an arm64 machine cannot run it.
     case "$ARCH" in
       x86_64|amd64) ;;
-      *) echo -e "${RED}✘ Ababil Talk for Linux needs an x86_64 (64-bit Intel/AMD) machine. $ARCH is not supported yet.${NC}"; exit 1 ;;
+      *) echo -e "${RED}✘ AbabilX Talk for Linux needs an x86_64 (64-bit Intel/AMD) machine. $ARCH is not supported yet.${NC}"; exit 1 ;;
     esac
-    echo -e "${YELLOW}⬇  Downloading Ababil Talk AppImage...${NC}"
+    echo -e "${YELLOW}⬇  Downloading AbabilX Talk AppImage...${NC}"
     download_first "$target_bin" \
       "$(r2_latest_asset "amd64[^/]*\\.AppImage$")" \
       "$(gh_latest_asset "amd64[^/]*\\.AppImage$")" \
@@ -204,7 +207,7 @@ install_linux() {
   fi
 
   chmod +x "$target_bin"
-  echo -e "\n${BOLD}${GREEN}✔  Ababil Talk installed to $target_bin${NC}"
+  echo -e "\n${BOLD}${GREEN}✔  AbabilX Talk installed to $target_bin${NC}"
   echo -e "${BLUE}Tip: Ensure $bin_dir is in your PATH to run 'ababilx'.${NC}\n"
   [ -n "$DISPLAY" ] || [ -n "$WAYLAND_DISPLAY" ] && "$target_bin" &
 }
@@ -255,7 +258,7 @@ install_windows() {
   else
     "$installer" &
   fi
-  echo -e "${GREEN}✔  Ababil Talk installation process completed!${NC}\n"
+  echo -e "${GREEN}✔  AbabilX Talk installation process completed!${NC}\n"
 }
 
 case "$OS_NAME" in
