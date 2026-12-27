@@ -3,7 +3,7 @@
 #
 # Quick Run:
 #   irm https://raw.githubusercontent.com/AbabilX/ababilxdesktop/main/install.ps1 | iex
-# Check which file it would install, without installing anything:
+# Download and check the newest file, without installing anything:
 #   $env:ABABILX_DRY_RUN = "1"; irm https://raw.githubusercontent.com/AbabilX/ababilxdesktop/main/install.ps1 | iex
 # ==============================================================================
 
@@ -13,40 +13,23 @@ Write-Host "`n╔═════════════════════
 Write-Host "║               🚀  AbabilX Talk Installer               ║" -ForegroundColor Cyan
 Write-Host "╚═══════════════════════════════════════════════════════╝`n" -ForegroundColor Cyan
 
-# Public installer repo Releases. Assets are version-stamped
-# (Ababil.Talk_0.2.1_x64-setup.exe), so the GitHub API is asked first.
-$repo = if ($env:ABABILX_REPO) { $env:ABABILX_REPO } else { "AbabilX/ababilxdesktop" }
 $dryRun = $env:ABABILX_DRY_RUN -eq "1"
 
-# 1. Find the newest installer: R2 first (releases since 2026-11-18), then the
-#    GitHub release; the setup .exe first, the .msi if that is all there is.
+# 1. Find the newest installer. There is no fallback to an older release:
+#    stopping is better than putting an old build over a newer app.
 $r2Base = if ($env:ABABILX_R2_BASE) { $env:ABABILX_R2_BASE } else { "https://assetsbox.ababilx.com" }
-$downloadUrls = @()
+$asset = $null
 try {
-    $r2 = Invoke-RestMethod -Uri "$r2Base/desktop/release.json" -Headers @{ "Cache-Control" = "no-cache" } -UseBasicParsing -ErrorAction Stop
+    $release = Invoke-RestMethod -Uri "$r2Base/desktop/release.json" -Headers @{ "Cache-Control" = "no-cache" } -UseBasicParsing -ErrorAction Stop
     # Only URLs on the same host, so the file cannot send us anywhere else.
-    $r2Assets = $r2.assets | Where-Object { $_.platform -eq "windows" -and $_.url.StartsWith("$r2Base/desktop/v") } |
-        ForEach-Object { $_.url }
-    if ($r2Assets) { $downloadUrls += $r2Assets }
+    $asset = $release.assets |
+        Where-Object { $_.platform -eq "windows" -and $_.url.StartsWith("$r2Base/desktop/v") } |
+        Select-Object -First 1
 } catch {
-    # No R2 release yet, or offline: fall through to GitHub.
+    # Offline, or release.json is missing or broken: $asset stays empty.
 }
-try {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing -ErrorAction Stop
-    $apiAssets = $release.assets | Where-Object { $_.name -match 'x64.*(setup\.exe|\.msi)$' } |
-        Sort-Object { if ($_.name -match 'setup\.exe$') { 0 } else { 1 } } |
-        ForEach-Object { $_.browser_download_url }
-    if ($apiAssets) { $downloadUrls += $apiAssets }
-} catch {
-    # GitHub API unreachable or rate-limited: fall through to the fixed names below.
-}
-$downloadUrls += @(
-    "https://github.com/$repo/releases/latest/download/AbabilX_setup.exe",
-    "https://github.com/$repo/releases/latest/download/AbabilX.msi"
-)
-
-if ($dryRun) {
-    Write-Host "✔ Would install: $($downloadUrls[0])" -ForegroundColor Green
+if (-not $asset) {
+    Write-Host "`n✘ Could not find the latest release. Nothing was installed. Check your internet connection and try again.`n" -ForegroundColor Red
     return
 }
 
@@ -54,33 +37,44 @@ if ($dryRun) {
 #    leaves the computer with no app at all.
 Write-Host "⬇ Downloading the latest AbabilX Talk for Windows..." -ForegroundColor Yellow
 $uniqueId = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
-$tempFile = $null
-foreach ($url in $downloadUrls) {
-    $ext = if ($url -match '\.msi$') { ".msi" } else { ".exe" }
-    $candidate = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "AbabilX_setup_$uniqueId$ext")
-    $ok = $false
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe -fSL "$url" -o "$candidate" --progress-bar
-        $ok = ($LASTEXITCODE -eq 0)
-    } else {
-        try {
-            Invoke-WebRequest -Uri $url -OutFile $candidate -UseBasicParsing -ErrorAction Stop
-            $ok = $true
-        } catch { }
-    }
-    if ($ok -and (Test-Path $candidate) -and ((Get-Item $candidate).Length -gt 100000)) {
-        $tempFile = $candidate
-        break
-    }
-    Remove-Item -Path $candidate -Force -ErrorAction SilentlyContinue
+$tempFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "AbabilX_setup_$uniqueId.exe")
+$downloaded = $false
+if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+    & curl.exe -fSL "$($asset.url)" -o "$tempFile" --progress-bar
+    $downloaded = ($LASTEXITCODE -eq 0)
+} else {
+    try {
+        Invoke-WebRequest -Uri $asset.url -OutFile $tempFile -UseBasicParsing -ErrorAction Stop
+        $downloaded = $true
+    } catch { }
 }
-
-if (-not $tempFile) {
-    Write-Host "`n✘ Download failed. Check your internet connection and try again.`n" -ForegroundColor Red
+if (-not $downloaded -or -not (Test-Path $tempFile) -or (Get-Item $tempFile).Length -le 100000) {
+    Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
+    Write-Host "`n✘ Download failed. Nothing was installed. Check your internet connection and try again.`n" -ForegroundColor Red
     return
 }
 
-# 3. Stop the running app so its files can be replaced.
+# 3. Check the file, still before touching the installed app.
+if ($asset.sha256) {
+    $actualSha256 = (Get-FileHash -Path $tempFile -Algorithm SHA256).Hash
+    # -ne ignores upper and lower case, and Get-FileHash answers in upper case.
+    if ($actualSha256 -ne $asset.sha256) {
+        Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
+        Write-Host "`n✘ The downloaded file does not match its sha256. Nothing was installed. Please try again.`n" -ForegroundColor Red
+        return
+    }
+    Write-Host "✔ Download checked (sha256)." -ForegroundColor Green
+} else {
+    Write-Host "⚠ This release lists no sha256, so the download was not checked." -ForegroundColor Yellow
+}
+
+if ($dryRun) {
+    Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
+    Write-Host "✔ Would install: $($asset.url)" -ForegroundColor Green
+    return
+}
+
+# 4. Stop the running app so its files can be replaced.
 Write-Host "⏳ Stopping running AbabilX Talk..." -ForegroundColor Yellow
 Get-Process | Where-Object {
     $_.ProcessName -like "*AbabilX*" -or
@@ -89,7 +83,7 @@ Get-Process | Where-Object {
 } | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 
-# 4. Remove an older install (AbabilX before 0.2.1) so two copies never sit side by side.
+# 5. Remove an older install (AbabilX before 0.2.1) so two copies never sit side by side.
 $uninstallPaths = @(
     "$env:LOCALAPPDATA\AbabilX Talk",
     "$env:LOCALAPPDATA\Ababil Talk",
@@ -135,13 +129,9 @@ foreach ($p in $uninstallPaths) {
     }
 }
 
-# 5. Install silently and launch the app.
+# 6. Install silently and launch the app.
 Write-Host "🚀 Installing AbabilX Talk..." -ForegroundColor Green
-if ($tempFile -match '\.msi$') {
-    Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$tempFile`"", "/qn" -Wait
-} else {
-    Start-Process -FilePath $tempFile -ArgumentList "/S" -Wait
-}
+Start-Process -FilePath $tempFile -ArgumentList "/S" -Wait
 Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
 
 # NSIS installs under the product name: "AbabilX Talk" now, "Ababil Talk" from 0.2.1, AbabilX before.

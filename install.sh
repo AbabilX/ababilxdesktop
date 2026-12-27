@@ -6,7 +6,7 @@ set -e
 # macOS (Apple Silicon) | Linux (x86_64) | Windows (Git Bash / WSL)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/AbabilX/ababilxdesktop/main/install.sh | bash
-# Check which file it would install, without installing anything:
+# Download and check the newest file, without installing anything:
 #   curl -fsSL https://raw.githubusercontent.com/AbabilX/ababilxdesktop/main/install.sh | ABABILX_DRY_RUN=1 bash
 # ==============================================================================
 
@@ -28,45 +28,19 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null || echo "")"
 fi
 
+fail() {
+  echo -e "${RED}✘ $1${NC}" >&2
+  exit 1
+}
+
 cleanup() {
   [ -n "${MOUNT_DIR:-}" ] && [ -d "$MOUNT_DIR" ] && hdiutil detach "$MOUNT_DIR" >/dev/null 2>&1 || true
   [ -n "${MOUNT_DIR:-}" ] && rm -rf "$MOUNT_DIR" 2>/dev/null || true
-  # Only clean temp file on non-Windows to avoid removing active installer binary
-  case "$OS_NAME" in
-    Darwin*)
-      [ -n "${TEMP_FILE:-}" ] && rm -f "$TEMP_FILE" 2>/dev/null || true
-      ;;
-    Linux*)
-      if [ ! -f /proc/version ] || ! grep -qi microsoft /proc/version; then
-        [ -n "${TEMP_FILE:-}" ] && rm -f "$TEMP_FILE" 2>/dev/null || true
-      fi
-      ;;
-  esac
+  # A Windows setup that was started may still be running from the temp folder.
+  [ -n "${TEMP_DIR:-}" ] && [ "${KEEP_TEMP_DIR:-0}" = "0" ] && rm -rf "$TEMP_DIR" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
-
-download_pkg() {
-  local url="$1" dest="$2"
-  [ -z "$dest" ] && return 1
-  if [ "${ABABILX_DRY_RUN:-0}" = "1" ]; then
-    curl -fsIL "$url" -o /dev/null 2>/dev/null || return 1
-    echo -e "${GREEN}✔  Would install:${NC} $url"
-    exit 0
-  fi
-  if command -v curl >/dev/null 2>&1; then
-    curl -fSL "$url" -o "$dest" --progress-bar || return 1
-  elif command -v wget >/dev/null 2>&1; then
-    wget --show-progress "$url" -O "$dest" || return 1
-  else
-    echo -e "${RED}✘ curl or wget required.${NC}"
-    return 1
-  fi
-  [ -s "$dest" ] || return 1
-}
-
-# Public installer repo Releases. Assets are version-stamped
-# (Ababil.Talk_0.2.1_aarch64.dmg), so the GitHub API is asked first.
-REPO="${ABABILX_REPO:-AbabilX/ababilxdesktop}"
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 # Bundled installers under desktopapp/ are for offline installs only. They are
 # opt-in because they go stale the moment a new release ships: preferring them
@@ -74,41 +48,84 @@ REPO="${ABABILX_REPO:-AbabilX/ababilxdesktop}"
 # leave the app stuck on "update available" forever.
 use_local() { [ "${ABABILX_LOCAL:-0}" = "1" ]; }
 
-# Releases live on R2 since 2026-11-18. desktop/release.json lists the newest
-# installers; only URLs on that same host are taken, so the file cannot send
-# this script anywhere else.
+# Releases live on R2. desktop/release.json lists the newest installers. There
+# is no fallback to an older release: stopping is better than putting an old
+# build over a newer app.
 R2_BASE="${ABABILX_R2_BASE:-https://assetsbox.ababilx.com}"
-r2_latest_asset() {
-  local pattern="$1"
-  curl -fsSL -H "Cache-Control: no-cache" "$R2_BASE/desktop/release.json" 2>/dev/null \
-    | grep -o '"url"[[:space:]]*:[[:space:]]*"[^"]*"' \
-    | sed 's/.*"\(https[^"]*\)".*/\1/' \
-    | awk -v base="$R2_BASE/desktop/v" 'index($0, base) == 1' \
-    | grep -iE "$pattern" \
-    | head -n 1
+
+# Prints the text at a URL.
+read_url() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL -H "Cache-Control: no-cache" "$1"
+  else
+    wget -qO- --header="Cache-Control: no-cache" "$1"
+  fi
 }
 
-# Older releases: resolves a download URL from the newest GitHub release, so a renamed or
-# version-stamped asset (AbabilX_0.2.0_aarch64.dmg) still installs without the
-# script knowing the version. $1 is an extended-regex matched against the URL.
-gh_latest_asset() {
-  local pattern="$1"
-  curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
-    | grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*"' \
-    | sed 's/.*"\(https[^"]*\)".*/\1/' \
-    | grep -iE "$pattern" \
-    | head -n 1
+# Downloads the URL $1 into the file $2.
+download_file() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fSL "$1" -o "$2" --progress-bar || return 1
+  else
+    wget --show-progress "$1" -O "$2" || return 1
+  fi
+  [ -s "$2" ]
 }
 
-# Tries each URL in order and stops at the first that downloads.
-download_first() {
-  local dest="$1"; shift
-  local url
-  for url in "$@"; do
-    [ -z "$url" ] && continue
-    download_pkg "$url" "$dest" && return 0
-  done
-  return 1
+# Prints the text field $2 of the JSON object $1, or nothing when it is missing.
+json_text() {
+  printf '%s\n' "$1" | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"
+}
+
+# Stops unless the file $1 has the sha256 $2.
+check_sha256() {
+  local file="$1" expected="$2" actual
+  if [ -z "$expected" ]; then
+    echo -e "${YELLOW}⚠  This release lists no sha256, so the download was not checked.${NC}"
+    return 0
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum < "$file" | cut -d ' ' -f 1)"
+  else
+    actual="$(shasum -a 256 < "$file" | cut -d ' ' -f 1)"
+  fi
+  [ "$actual" = "$expected" ] \
+    || fail "The downloaded file does not match its sha256. Nothing was installed. Please try again."
+  echo -e "${GREEN}✔  Download checked (sha256).${NC}"
+}
+
+# Downloads the newest installer whose name ends with $1 (a regex) into a temp
+# folder as $2 and checks it. Sets INSTALLER (the file) and INSTALLER_URL.
+download_latest() {
+  local name_end="$1" file_name="$2" release asset
+  command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || fail "curl or wget required."
+
+  release="$(read_url "$R2_BASE/desktop/release.json")" \
+    || fail "Could not read the latest release. Nothing was installed. Check your internet connection and try again."
+
+  # One asset per line, so a sha256 is never taken from another file.
+  asset="$(printf '%s' "$release" | tr -d '\r\n' | tr '{}' '\n\n' \
+    | grep -E "\"url\"[[:space:]]*:[[:space:]]*\"[^\"]*${name_end}\"" | head -n 1)"
+  INSTALLER_URL="$(json_text "$asset" url)"
+
+  # Only URLs on our own host, so release.json cannot send this script anywhere else.
+  case "$INSTALLER_URL" in
+    "$R2_BASE/desktop/v"*) ;;
+    *) fail "The latest release has no installer for $OS_NAME ($ARCH). Nothing was installed. Please try again later." ;;
+  esac
+
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ababilx_XXXXXX")"
+  INSTALLER="$TEMP_DIR/$file_name"
+  download_file "$INSTALLER_URL" "$INSTALLER" \
+    || fail "Download failed. Nothing was installed. Check your internet connection and try again."
+  check_sha256 "$INSTALLER" "$(json_text "$asset" sha256)"
+}
+
+# A dry run ends here, before anything on this computer is changed.
+stop_if_dry_run() {
+  [ "${ABABILX_DRY_RUN:-0}" = "1" ] || return 0
+  echo -e "${GREEN}✔  Would install:${NC} $1"
+  exit 0
 }
 
 install_macos() {
@@ -119,29 +136,22 @@ install_macos() {
     echo -e "${RED}✘ AbabilX Talk for macOS needs an Apple Silicon Mac (M1 or newer). Intel Macs are not supported yet.${NC}"
     exit 1
   fi
-  local suffix="aarch64"
 
   local local_dmg=""
   if use_local && [ -n "$SCRIPT_DIR" ] && [ -d "$SCRIPT_DIR/desktopapp" ]; then
-    local_dmg="$(find "$SCRIPT_DIR/desktopapp" -name "*${suffix}*.dmg" -o -name "AbabilX*.dmg" -o -name "Macos*.dmg" 2>/dev/null | head -n 1 || true)"
+    local_dmg="$(find "$SCRIPT_DIR/desktopapp" -name "*aarch64*.dmg" -o -name "AbabilX*.dmg" -o -name "Macos*.dmg" 2>/dev/null | head -n 1 || true)"
   fi
 
   local dmg_path="$local_dmg"
   if [ -z "$dmg_path" ] || [ ! -f "$dmg_path" ]; then
     echo -e "${YELLOW}⬇  Downloading AbabilX Talk for macOS ($ARCH)...${NC}"
-    TEMP_FILE="$(mktemp /tmp/AbabilX_XXXXXX.dmg)"
-    # Newest release only. A pinned old URL here would reinstall the old build
-    # forever and leave the app stuck on "update available".
-    download_first "$TEMP_FILE" \
-      "$(r2_latest_asset "${suffix}[^/]*\\.dmg$")" \
-      "$(gh_latest_asset "${suffix}[^/]*\\.dmg$")" \
-      "https://github.com/$REPO/releases/latest/download/AbabilX_${suffix}.dmg" || {
-        echo -e "${RED}✘ Download failed. Please check your internet connection.${NC}"; exit 1;
-      }
-    dmg_path="$TEMP_FILE"
+    download_latest "aarch64\.dmg" "AbabilX.dmg"
+    dmg_path="$INSTALLER"
   else
     echo -e "${GREEN}✔  Using local installer:${NC} $dmg_path"
   fi
+
+  stop_if_dry_run "${INSTALLER_URL:-$dmg_path}"
 
   echo -e "${BLUE}📦 Mounting disk image...${NC}"
   MOUNT_DIR="$(mktemp -d /tmp/ababilx_mount_XXXXXX)"
@@ -182,7 +192,6 @@ install_macos() {
 install_linux() {
   echo -e "${BLUE}ℹ  Target Platform:${NC} Linux ($ARCH)"
   local bin_dir="$HOME/.local/bin"
-  mkdir -p "$bin_dir"
   local target_bin="$bin_dir/ababilx"
 
   local local_app=""
@@ -190,7 +199,6 @@ install_linux() {
 
   if [ -n "$local_app" ] && [ -f "$local_app" ]; then
     echo -e "${GREEN}✔  Using local installer:${NC} $local_app"
-    cp -f "$local_app" "$target_bin"
   else
     # Only an x86_64 build is published; an arm64 machine cannot run it.
     case "$ARCH" in
@@ -198,14 +206,13 @@ install_linux() {
       *) echo -e "${RED}✘ AbabilX Talk for Linux needs an x86_64 (64-bit Intel/AMD) machine. $ARCH is not supported yet.${NC}"; exit 1 ;;
     esac
     echo -e "${YELLOW}⬇  Downloading AbabilX Talk AppImage...${NC}"
-    download_first "$target_bin" \
-      "$(r2_latest_asset "amd64[^/]*\\.AppImage$")" \
-      "$(gh_latest_asset "amd64[^/]*\\.AppImage$")" \
-      "https://github.com/$REPO/releases/latest/download/AbabilX_amd64.AppImage" || {
-        echo -e "${RED}✘ Download failed. The latest release may not have a Linux build yet, or check your internet connection.${NC}"; exit 1;
-      }
+    download_latest "amd64\.AppImage" "AbabilX.AppImage"
+    local_app="$INSTALLER"
   fi
+  stop_if_dry_run "${INSTALLER_URL:-$local_app}"
 
+  mkdir -p "$bin_dir"
+  cp -f "$local_app" "$target_bin"
   chmod +x "$target_bin"
   echo -e "\n${BOLD}${GREEN}✔  AbabilX Talk installed to $target_bin${NC}"
   echo -e "${BLUE}Tip: Ensure $bin_dir is in your PATH to run 'ababilx'.${NC}\n"
@@ -222,25 +229,14 @@ install_windows() {
   local installer="$local_setup"
   if [ -z "$installer" ] || [ ! -f "$installer" ]; then
     echo -e "${YELLOW}⬇  Downloading Windows setup...${NC}"
-    local rand_id
-    rand_id="$(head -c 8 /dev/urandom 2>/dev/null | xxd -p 2>/dev/null || echo $$)"
-    
-    local tmp_base="${TEMP:-${TMP:-/tmp}}"
-    [ -d "$tmp_base" ] || tmp_base="/tmp"
-
-    TEMP_FILE="$(mktemp "${tmp_base}/AbabilX_setup_${rand_id}_XXXXXX.exe" 2>/dev/null || echo "${tmp_base}/AbabilX_setup_${rand_id}.exe")"
-    download_first "$TEMP_FILE" \
-      "$(r2_latest_asset "setup\\.exe$")" \
-      "$(gh_latest_asset "x64[^/]*setup\\.exe$")" \
-      "$(gh_latest_asset "setup\\.exe$")" \
-      "https://github.com/$REPO/releases/latest/download/AbabilX_setup.exe" \
-      "https://github.com/$REPO/releases/latest/download/AbabilX.exe" || {
-        echo -e "${RED}✘ Download failed. Please check your internet connection.${NC}"; exit 1;
-      }
-    installer="$TEMP_FILE"
+    download_latest "setup\.exe" "AbabilX_setup.exe"
+    installer="$INSTALLER"
   else
     echo -e "${GREEN}✔  Using local installer:${NC} $installer"
   fi
+
+  stop_if_dry_run "${INSTALLER_URL:-$installer}"
+  KEEP_TEMP_DIR=1
 
   # Convert path to Windows format if running under WSL or Cygwin/MSYS/Git Bash
   local win_installer="$installer"

@@ -1,8 +1,8 @@
-# 🚀 Ababil Talk — AbabilX Desktop
+# 🚀 AbabilX Talk (AbabilX Desktop)
 
 > The AbabilX desktop app: end-to-end encrypted chat, voice and video calls, channels, Spaces and team boards.
 
-[![Release](https://img.shields.io/github/v/release/AbabilX/ababilxdesktop?color=blue&label=Latest%20Version)](https://github.com/AbabilX/ababilxdesktop/releases/latest)
+[![Release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fassetsbox.ababilx.com%2Fdesktop%2Frelease.json&query=%24.version&prefix=v&label=Latest%20Version&color=blue)](https://assetsbox.ababilx.com/desktop/release.json)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-brightgreen)](#quick-install)
 [![License](https://img.shields.io/badge/License-Proprietary-orange)](#)
 
@@ -10,7 +10,7 @@
 
 ## ⚡ Quick One-Line Install (Terminal / Shell)
 
-Install or update Ababil Talk directly from your terminal with a single command:
+Install or update AbabilX Talk directly from your terminal with a single command:
 
 ### 🍎 macOS & 🐧 Linux
 ```bash
@@ -18,54 +18,61 @@ curl -fsSL https://raw.githubusercontent.com/AbabilX/ababilxdesktop/main/install
 ```
 *Auto-detects macOS (Apple Silicon M1 or newer; no Intel build yet) and Linux (x86_64; no arm64 build yet), installs the app, removes Gatekeeper quarantine flags, and registers system URL deep links.*
 
-Add `ABABILX_DRY_RUN=1` before `bash` to see which file it would install without installing anything.
+Add `ABABILX_DRY_RUN=1` before `bash` to try it without installing anything: it downloads the newest file, checks it, prints its address and deletes it again.
 
 ### 🪟 Windows (PowerShell)
 ```powershell
 irm https://raw.githubusercontent.com/AbabilX/ababilxdesktop/main/install.ps1 | iex
 ```
-*Downloads the installer and runs the setup wizard automatically.*
+*Downloads the installer, checks it and installs the app without a setup wizard.*
+
+Run `$env:ABABILX_DRY_RUN = "1"` first to try it without installing anything.
+
+### 🔒 What the installers check
+
+- They read the newest version from [`release.json`](https://assetsbox.ababilx.com/desktop/release.json) and accept only files from that same server.
+- They compare the download with the `sha256` in `release.json` **before** they touch the installed app. A file that does not match is refused.
+- A release published without a `sha256` still installs, with a warning that the file was not checked.
+- If `release.json` cannot be read, or it has no file for your system, they stop and change nothing. They never install an older version instead. Try again later.
 
 ### 🔄 Update an existing install
 
 Run the **same command again**. It downloads the newest release, quits the running app,
-replaces `/Applications/Ababil Talk.app` (macOS; an old `AbabilX.app` is removed) and reopens it. Nothing else to uninstall first.
+replaces `/Applications/AbabilX Talk.app` (macOS; an old `Ababil Talk.app` or `AbabilX.app` is removed) and reopens it. Nothing else to uninstall first.
 
 Verify the installed version afterwards:
 
 ```bash
 # macOS
-defaults read "/Applications/Ababil Talk.app/Contents/Info" CFBundleShortVersionString
+defaults read "/Applications/AbabilX Talk.app/Contents/Info" CFBundleShortVersionString
 ```
 
 ---
 
 ## 📦 Direct Downloads
 
-Download the standalone package for your operating system:
-
-File names carry the version (`Ababil.Talk_0.2.1_aarch64.dmg`), so take them from the
-[latest release page](https://github.com/AbabilX/ababilxdesktop/releases/latest):
+[`release.json`](https://assetsbox.ababilx.com/desktop/release.json) lists the newest version, with the
+download link (`url`) of each file and, for releases after 0.2.18, its `sha256`:
 
 | **Platform** | Architecture | File |
 | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | `Ababil.Talk_<version>_aarch64.dmg` |
-| **Windows** | 64-bit (`x64`) | `Ababil.Talk_<version>_x64-setup.exe` (or the `.msi`) |
-| **Linux** | 64-bit (`x86_64`) | `.AppImage`, `.deb` or `.rpm`, when the release includes them |
+| **macOS** | Apple Silicon (`arm64`) | `AbabilX_aarch64.dmg` |
+| **Windows** | 64-bit (`x64`) | `AbabilX_setup.exe` |
+| **Linux** | 64-bit (`x86_64`) | `AbabilX_amd64.AppImage` or `AbabilX_amd64.deb`, when the release includes them |
 
-Prefer the one-liner installers above: they find the newest file through the GitHub API.
+The one-line installers above are easier: they find the right file and check it for you.
+The [GitHub releases](https://github.com/AbabilX/ababilxdesktop/releases) of this repository are old and no longer updated.
 
 ---
 
 ## 🛠️ Manual Installation & Security Permissions
 
 ### macOS (Gatekeeper Bypass)
-If macOS shows *"Ababil Talk cannot be opened because Apple cannot check it for malicious software"*:
+If macOS shows *"AbabilX Talk cannot be opened because Apple cannot check it for malicious software"*:
 1. Run this command in Terminal to un-quarantine the application:
    ```bash
-   xattr -cr "/Applications/Ababil Talk.app"
-   # older builds were named AbabilX.app:
-   xattr -cr /Applications/AbabilX.app
+   xattr -cr "/Applications/AbabilX Talk.app"
+   # older builds were named "Ababil Talk.app" or "AbabilX.app"
    ```
 2. Or open **System Settings → Privacy & Security → Click "Open Anyway"**.
 
@@ -76,15 +83,15 @@ If Windows SmartScreen prompts on first launch:
 
 ### Linux (AppImage Permissions)
 ```bash
-chmod +x Ababil.Talk_*_amd64.AppImage
-./Ababil.Talk_*_amd64.AppImage
+chmod +x AbabilX_amd64.AppImage
+./AbabilX_amd64.AppImage
 ```
 
 ---
 
 ## 🔄 Updates
 
-Ababil Talk checks for a newer version on startup and every 6 hours. When one exists, a dialog
+AbabilX Talk checks for a newer version on startup and every 6 hours. When one exists, a dialog
 shows the install command for your OS:
 
 | Platform | Command |
