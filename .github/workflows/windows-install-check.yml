@@ -1,0 +1,21 @@
+name: Windows install check
+
+# Runs install.ps1 on a real Windows machine against the live release: a fresh
+# install, an update while the app runs, and the move from an old app name.
+# Publishes nothing. Started by hand: gh workflow run windows-install-check.yml
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # Windows PowerShell 5.1, the one people have.
+      - name: Install, update, replace an old name
+        shell: powershell
+        run: scripts/windows-install-check.ps1
