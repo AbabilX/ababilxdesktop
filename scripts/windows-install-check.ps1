@@ -45,6 +45,7 @@ Assert-That (-not (Test-Path "$env:LOCALAPPDATA\Ababil Talk")) "the old folder i
 
 Write-Host "`n== An update while the app runs keeps what is the person's"
 Set-Content "$dataFolder\install-check.txt" "kept"
+if (-not (Test-Path $runKey)) { New-Item $runKey | Out-Null }
 Set-ItemProperty $runKey -Name "AbabilX Talk" -Value "`"$appFolder\ababilxdesktop.exe`" --autostart"
 $before = (Get-App | Select-Object -First 1).Id
 Invoke-Installer

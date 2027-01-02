@@ -74,80 +74,38 @@ if ($dryRun) {
     return
 }
 
-# 4. Stop the running app so its files can be replaced.
-Write-Host "⏳ Stopping running AbabilX Talk..." -ForegroundColor Yellow
-Get-Process | Where-Object {
-    $_.ProcessName -like "*AbabilX*" -or
-    $_.ProcessName -like "*AbabilX Talk*" -or $_.ProcessName -like "*Ababil Talk*" -or
-    $_.ProcessName -like "*ababilxdesktop*"
-} | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 500
-
-# 5. Remove an older install (AbabilX before 0.2.1) so two copies never sit side by side.
-$uninstallPaths = @(
-    "$env:LOCALAPPDATA\AbabilX Talk",
-    "$env:LOCALAPPDATA\Ababil Talk",
-    "$env:LOCALAPPDATA\AbabilX",
-    "$env:LOCALAPPDATA\Programs\AbabilX",
-    "$env:PROGRAMFILES\AbabilX"
-)
-$uninstallerExe = $null
-$regKeys = @(
-    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
-    "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*"
-)
-foreach ($regPath in $regKeys) {
-    $entry = Get-ItemProperty $regPath -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -like "*AbabilX*" -or $_.DisplayName -like "*Ababil Talk*" -or $_.DisplayName -like "*AbabilX Talk*" -or $_.PSChildName -like "*AbabilX*" } |
-        Select-Object -First 1
-    if ($entry -and $entry.UninstallString) {
-        $cleanString = ($entry.UninstallString -replace '"','').Trim()
-        if (Test-Path $cleanString) {
-            $uninstallerExe = $cleanString
-            break
-        }
-    }
-}
-if (-not $uninstallerExe) {
-    foreach ($p in $uninstallPaths) {
-        if (Test-Path "$p\uninstall.exe") {
-            $uninstallerExe = "$p\uninstall.exe"
-            break
-        }
-    }
-}
-if ($uninstallerExe -and (Test-Path $uninstallerExe)) {
-    Write-Host "🗑️  Removing the older installation..." -ForegroundColor Yellow
-    $uninstDir = Split-Path -Parent $uninstallerExe
-    # NSIS uninstaller, silent; _? makes it finish before we go on.
-    Start-Process -FilePath $uninstallerExe -ArgumentList "/S", "_?=$uninstDir" -Wait -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 1
-}
-foreach ($p in $uninstallPaths) {
-    if (Test-Path $p) {
-        Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue
+# 4. Before 0.2.2 the app had other names. Remove only those copies, so two never
+#    sit side by side. "AbabilX Talk" itself is updated in place by the setup:
+#    uninstalling it would lose "open at login" and the taskbar pin.
+$oldNames = @("Ababil Talk", "AbabilX", "ababilxdesktop")
+foreach ($oldName in $oldNames) {
+    $entry = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$oldName" -ErrorAction SilentlyContinue
+    if (-not $entry.UninstallString) { continue }
+    $uninstaller = $entry.UninstallString.Trim('"')
+    if (-not (Test-Path -LiteralPath $uninstaller)) { continue }
+    Write-Host "Removing the older $oldName..." -ForegroundColor Yellow
+    $oldFolder = Split-Path -Parent $uninstaller
+    # Silent; _? makes it finish before we go on, but leaves its own file behind.
+    Start-Process -FilePath $uninstaller -ArgumentList "/S", "_?=$oldFolder" -Wait -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $uninstaller -Force -ErrorAction SilentlyContinue
+    if (-not (Get-ChildItem -LiteralPath $oldFolder -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $oldFolder -Force -ErrorAction SilentlyContinue
     }
 }
 
-# 6. Install silently and launch the app.
+# 5. Install without a wizard (/S) and open the app (/R). The setup closes the
+#    running app first, and opens the new one as the ordinary user.
 Write-Host "🚀 Installing AbabilX Talk..." -ForegroundColor Green
-Start-Process -FilePath $tempFile -ArgumentList "/S" -Wait
-Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
-
-# NSIS installs under the product name: "AbabilX Talk" now, "Ababil Talk" from 0.2.1, AbabilX before.
-$installedExe = @(
-    "$env:LOCALAPPDATA\AbabilX Talk\ababilxdesktop.exe",
-    "$env:LOCALAPPDATA\AbabilX Talk\AbabilX Talk.exe",
-    "$env:PROGRAMFILES\AbabilX Talk\AbabilX Talk.exe",
-    "$env:LOCALAPPDATA\Ababil Talk\ababilxdesktop.exe",
-    "$env:LOCALAPPDATA\Ababil Talk\Ababil Talk.exe",
-    "$env:LOCALAPPDATA\AbabilX\ababilxdesktop.exe",
-    "$env:PROGRAMFILES\Ababil Talk\ababilxdesktop.exe",
-    "$env:PROGRAMFILES\Ababil Talk\Ababil Talk.exe"
-) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if ($installedExe) {
-    Write-Host "🎉 Launching AbabilX Talk..." -ForegroundColor Green
-    Start-Process -FilePath $installedExe
+try {
+    $setup = Start-Process -FilePath $tempFile -ArgumentList "/S", "/R" -PassThru
+    # Not -Wait: that would also wait for the app the setup opens. Reading
+    # Handle keeps the exit code readable after the setup has ended.
+    $null = $setup.Handle
+    $setup.WaitForExit()
+    if ($setup.ExitCode -ne 0) { throw "the setup stopped with code $($setup.ExitCode)" }
+    Write-Host "`n✔ AbabilX Talk $($release.version) is installed.`n" -ForegroundColor Green
+} catch {
+    Write-Host "`n✘ AbabilX Talk was not installed: $($_.Exception.Message)`n" -ForegroundColor Red
+} finally {
+    Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
 }
-
-Write-Host "`n✔ AbabilX Talk installation process completed!`n" -ForegroundColor Green

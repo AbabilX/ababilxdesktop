@@ -190,10 +190,37 @@ describe("install.ps1 (text only, not run)", () => {
     expect(script).not.toContain("releases/latest");
   });
 
-  test("checks the sha256 before it stops or removes the installed app", () => {
+  test("checks the sha256 before it removes or installs anything", () => {
     const check = script.indexOf("Get-FileHash");
     expect(check).toBeGreaterThan(0);
-    expect(check).toBeLessThan(script.indexOf("Stop-Process"));
-    expect(check).toBeLessThan(script.indexOf("$uninstallPaths"));
+    expect(check).toBeLessThan(script.indexOf("$oldNames"));
+    expect(check).toBeLessThan(script.indexOf('"/S", "/R"'));
+  });
+
+  // Uninstalling first loses "open at login" and the taskbar pin. The setup
+  // closes the running app and replaces it in the same folder by itself.
+  test("updates over the installed app: only the old names are uninstalled", () => {
+    const names = script.match(/\$oldNames = @\((.*)\)/)?.[1];
+    expect(names).toBe('"Ababil Talk", "AbabilX", "ababilxdesktop"');
+    expect(script).not.toContain("Stop-Process");
+  });
+
+  test("never matches other AbabilX apps by a part of the name", () => {
+    expect(script).not.toContain("-like");
+    expect(script).not.toContain("*AbabilX");
+  });
+
+  test("never deletes a folder with its content", () => {
+    expect(script).not.toContain("-Recurse");
+  });
+
+  test("the setup opens the app, so it never runs as administrator", () => {
+    expect(script).toContain('"/S", "/R"');
+    expect(script).not.toContain("RunAs");
+    expect(script.match(/Start-Process/g)).toHaveLength(2); // old uninstaller, new setup
+  });
+
+  test("says so when the setup failed", () => {
+    expect(script).toContain("$setup.ExitCode -ne 0");
   });
 });

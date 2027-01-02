@@ -24,7 +24,7 @@ Add `ABABILX_DRY_RUN=1` before `bash` to try it without installing anything: it 
 ```powershell
 irm https://raw.githubusercontent.com/AbabilX/ababilxdesktop/main/install.ps1 | iex
 ```
-*Downloads the installer, checks it and installs the app without a setup wizard.*
+*Downloads the installer, checks it, installs the app without a setup wizard or an administrator prompt, and opens it.*
 
 Run `$env:ABABILX_DRY_RUN = "1"` first to try it without installing anything.
 
@@ -39,6 +39,7 @@ Run `$env:ABABILX_DRY_RUN = "1"` first to try it without installing anything.
 
 Run the **same command again**. It downloads the newest release, quits the running app,
 replaces `/Applications/AbabilX Talk.app` (macOS; an old `Ababil Talk.app` or `AbabilX.app` is removed) and reopens it. Nothing else to uninstall first.
+On Windows the new version goes over the old one, so your sign-in, messages, "open at login" and taskbar pin stay.
 
 Verify the installed version afterwards:
 
